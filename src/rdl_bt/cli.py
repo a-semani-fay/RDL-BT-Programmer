@@ -247,6 +247,20 @@ def cmd_terminal(args) -> int:
     return 0
 
 
+def cmd_menu(args) -> int:
+    from .menu import Menu
+
+    return Menu(
+        eol=EOLS[args.eol],
+        port=args.port,
+        address=args.address,
+        code=args.code,
+        verbose=args.verbose,
+        prompt_timeout=args.timeout,
+        button_timeout=args.button_timeout,
+    ).run()
+
+
 def _indent(text: str) -> str:
     return "\n".join("  " + ln for ln in (text or "(none)").splitlines())
 
@@ -276,10 +290,14 @@ def build_parser() -> argparse.ArgumentParser:
         prog="rdl-bt",
         description="Program RDL (Radio Design Labs) Bluetooth units over a Bluetooth serial connection.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=PAIRING_HELP,
+        epilog="Run without a command for the guided, menu-driven mode.\n\n" + PAIRING_HELP,
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
+
+    p = sub.add_parser("menu", help="guided, menu-driven mode (the default when run with no arguments)")
+    _add_connection_args(p)
+    p.set_defaults(func=cmd_menu)
 
     p = sub.add_parser("ports", help="list serial ports and show how to connect to a unit")
     p.add_argument("--all", action="store_true", help="list all serial ports, not just Bluetooth ones")
@@ -323,8 +341,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if not getattr(args, "func", None):
-        parser.print_help()
-        return 2
+        if sys.stdin.isatty():
+            # No command given: start the guided menu.
+            args = parser.parse_args(["menu"])
+        else:
+            parser.print_help()
+            return 2
     if getattr(args, "code", None) is not None:
         args.code = _validated(validate_program_code, args.code, "--code")
     try:
