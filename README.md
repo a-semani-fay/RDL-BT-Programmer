@@ -43,7 +43,47 @@ the repository's *Actions* tab.
    program code is sent, the tool prompts you to **press and hold the PAIR
    button for 1 second**, as the RDL procedure requires.
 
-## Usage
+## Guided menu (easiest)
+
+Run `rdl-bt` with no arguments (or `rdl-bt menu`), or double-click the
+standalone executable. A step-by-step menu then guides you:
+
+1. **Pick the unit's port** from a numbered list. Bluetooth ports are listed
+   first. `[h]` explains how to pair a unit and find its port.
+2. **Enter the program code.** Press Enter to use the factory code 1234. The
+   menu then tells you when to press the PAIR button. A wrong code shows how
+   many attempts are left before the unit resets its pairing.
+3. **Choose what to change** from the main menu. It shows each setting's
+   current value, explains every choice, checks your input, and asks before
+   saving.
+
+```
+----------------------------------------------------------------
+ MAIN MENU  (unit is in programming mode)
+----------------------------------------------------------------
+  [1] View current settings
+  [2] Change product name        (now: RDL_BT_AA)  (unit restarts)
+  [3] Change LED dim mode        (now: NORMAL)
+  [4] Change pair mode           (now: SIMPLE)  (unit restarts)
+  [5] Change pair code           (now: 0000)
+  [6] Change program code        (now: 1234)
+  [7] Reboot the unit (keeps settings, ends session)
+  [i] What does each setting do? / Factory reset
+  [q] Disconnect
+```
+
+The menu also guards against common mistakes:
+
+- A new program code must be typed twice.
+- It warns before any change that restarts and un-pairs the unit.
+- `[i]` shows a summary of every setting and the factory-reset steps, so you
+  don't need the PDF.
+
+You can skip the port list with `rdl-bt menu --port COM5`.
+
+## Command-line usage
+
+These commands suit scripts, or repeating the same setup on many units.
 
 ```bash
 # Show current settings (factory program code 1234 is the default)
