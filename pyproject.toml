@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rdl-bt-programmer"
+dynamic = ["version"]
+description = "Cross-platform CLI for programming RDL Bluetooth units"
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = ["pyserial>=3.5"]
+classifiers = [
+    "Environment :: Console",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+rdl-bt = "rdl_bt.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "rdl_bt.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
