@@ -100,24 +100,36 @@ class _Restarted(Exception):
     """The unit restarted; the session is over."""
 
 
+_SETTING_LINE = [
+    ("program_code", re.compile(r"^\s*prog\w*\s*code\s*[:=]?\s*(.*?)\s*$", re.I)),
+    ("pair_code", re.compile(r"^\s*pair\w*\s*code\s*[:=]?\s*(.*?)\s*$", re.I)),
+    ("pair_mode", re.compile(r"^\s*pair\w*\s*mode\s*[:=]?\s*(.*?)\s*$", re.I)),
+    ("dim", re.compile(r"^\s*dim\w*(?:\s*mode)?\s*[:=]?\s*(.*?)\s*$", re.I)),
+    ("name", re.compile(r"^\s*(?:product\s*)?name\s*[:=]?\s*(.*?)\s*$", re.I)),
+]
+
+
 def parse_settings(text: str) -> dict[str, str]:
-    """Best-effort extraction of current values from the unit's settings printout."""
+    """Best-effort extraction of current values from the unit's settings printout.
+
+    Firmware V1.1 prints e.g.::
+
+        Name RDL_BT
+        Program Code 1234
+        Pair Code 0000
+        Pair Mode Simple
+        Dim Mode  Normal
+    """
     result: dict[str, str] = {}
-    keys = [
-        ("program_code", re.compile(r"prog\w*\s*code|program", re.I)),
-        ("pair_code", re.compile(r"pair\w*\s*code", re.I)),
-        ("pair_mode", re.compile(r"pair\w*\s*mode", re.I)),
-        ("dim", re.compile(r"\bdim", re.I)),
-        ("name", re.compile(r"name", re.I)),
-    ]
     for line in text.splitlines():
-        m = re.match(r"\s*([A-Za-z][A-Za-z _-]*?)\s*[:=]\s*(.+?)\s*$", line)
-        if not m:
-            continue
-        label, value = m.groups()
-        for key, pat in keys:
-            if pat.search(label) and key not in result:
-                result[key] = value
+        for key, pat in _SETTING_LINE:
+            m = pat.match(line)
+            if m:
+                if key not in result and m.group(1):
+                    value = m.group(1)
+                    if key in ("pair_mode", "dim"):
+                        value = value.upper()
+                    result[key] = value
                 break
     return result
 

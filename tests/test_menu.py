@@ -33,7 +33,7 @@ def test_bluetooth_port_listed_first_and_settings_shown():
     assert opened == [{"port": "COM5"}]
     assert out.index("COM5") < out.index("COM1")
     assert "PRESS AND HOLD the PAIR button" in out
-    assert "Name: RDL_BT_AA" in out
+    assert "Name RDL_BT_AA" in out
     assert "(now: NORMAL)" in out  # current dim mode parsed from the printout
 
 
@@ -88,6 +88,21 @@ def test_help_screens_and_preset_port():
     assert opened == [{"port": "/dev/rfcomm0"}]
     assert "FACTORY RESET" in out
     assert "HOW TO CONNECT" in out
+
+
+def test_parse_settings_real_unit_format():
+    text = "Name RDL_BT\nProgram Code 1234\nPair Code 0000\nPair Mode Simple\nDim Mode  Normal"
+    assert parse_settings(text) == {
+        "name": "RDL_BT", "program_code": "1234", "pair_code": "0000",
+        "pair_mode": "SIMPLE", "dim": "NORMAL",
+    }
+
+
+def test_menu_rename_like_real_unit():
+    unit = FakeUnit()
+    out, _, _ = run_menu(unit, ["1", "", "2", "Primary Studio Bluetooth", "y", "", "q"])
+    assert unit.settings["CN"] == "Primary Studio Bluetooth"
+    assert unit.received[-1] == "Y"
 
 
 def test_parse_settings():

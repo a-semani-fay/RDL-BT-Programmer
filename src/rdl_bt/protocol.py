@@ -9,9 +9,10 @@ Summary of the protocol (from RDL's "Instructions for Bluetooth Programming"):
 3. On success the unit prints ``RDL_BT V<firmware>`` followed by all current
    settings, then a ``~#`` prompt.  On failure it prints ``Error!`` and a new
    ``~`` prompt.  After four bad codes the unit restarts and un-pairs.
-4. In programming mode, commands are ``XX:<value>``.  The unit asks for a
-   ``Y``/``N`` confirmation before saving.  Invalid input yields ``Error!`` and
-   a new ``~#`` prompt.
+4. In programming mode, commands are ``XX:<value>``.  The unit asks a
+   confirmation question ending in ``Yes/No`` followed by a ``~#`` prompt; the
+   answer ``Y`` saves and the unit replies ``Done.``.  Invalid input yields
+   ``Error!`` and a new ``~#`` prompt.
 
    ===========  ==================================  =====================
    Command      Value                               After success
@@ -41,11 +42,12 @@ PAIR_MODES = ("SIMPLE", "CODE")
 DIM_MODES = ("OFF", "NORMAL", "BRIGHT")
 
 # Patterns emitted by the unit.
-_ERROR = re.compile(rb"Error!?", re.IGNORECASE)
+_ERROR = re.compile(rb"Error!")
+_DONE = re.compile(rb"\bDone\b", re.IGNORECASE)
 _PROG_PROMPT = re.compile(rb"~#")
 _CODE_PROMPT = re.compile(rb"~(?!#)")
 _BANNER = re.compile(rb"RDL_BT\s+V\s*([^\s~]*)", re.IGNORECASE)
-_CONFIRM = re.compile(rb"\(?\s*Y\s*/\s*N\s*\)?|\bY\s+or\s+N\b|\[Y/N\]", re.IGNORECASE)
+_CONFIRM = re.compile(rb"\bYes\s*/\s*No\b|\bY\s*/\s*N\b|\bY\s+or\s+N\b", re.IGNORECASE)
 
 
 class ProtocolError(Exception):
@@ -257,50 +259,73 @@ class Programmer:
                 break
 
     def command(self, cmd: str, value: str, restarts: bool = False, timeout: float = 15.0) -> str:
-        """Send ``cmd:value``, answer the Y/N confirmation and wait for completion.
+        """Send ``cmd:value``, answer the confirmation question and wait for completion.
 
-        Returns the text the unit printed in response.
+        Observed unit behaviour (firmware V1.1)::
+
+            ~#CN:Primary Studio Bluetooth
+             Change Name? Primary Studio Bluetooth Yes/No
+            ~#Y
+            Done.
+
+        i.e. the question is followed by a ``~#`` prompt, the answer is ``Y``
+        and success is reported as ``Done.``.  Returns the unit's response text.
         """
         if not self.in_programming_mode:
             raise ProtocolError("Not in programming mode")
+        # Every command except CS:PRINT asks for confirmation before acting.
+        needs_confirm = cmd.upper() != "CS"
         self.send_line(f"{cmd}:{value}")
-        transcript = ""
-        confirmed = False
-        while True:
-            try:
-                key, text = self._expect(
-                    {"error": _ERROR, "prog": _PROG_PROMPT, "confirm": _CONFIRM},
-                    timeout,
-                    idle=None if confirmed else self.idle_confirm,
-                )
-            except (ProtocolError, TransportError):
-                if confirmed and restarts:
-                    self.in_programming_mode = False
-                    return _clean(transcript)
-                raise
-            transcript += text
-            if key == "error":
-                # Consume the '~#' that follows the error.
-                try:
-                    self._expect({"prog": _PROG_PROMPT}, 3.0)
-                except (ProtocolError, TransportError):
-                    pass
-                raise CommandRejectedError(f"The unit rejected '{cmd}:{value}'")
-            if key == "prog":
-                return _clean(transcript[:-2])
-            if confirmed:
-                # Second confirmation-looking text after we already said yes:
-                # keep waiting for the outcome.
-                continue
-            # 'confirm' or 'idle' (an unrecognised prompt awaiting input).
-            self.send_line("Y")
-            confirmed = True
+
+        # Phase 1: the confirmation question (or an error / the result for CS).
+        key, transcript = self._expect(
+            {"error": _ERROR, "confirm": _CONFIRM, "prog": _PROG_PROMPT},
+            timeout,
+            idle=self.idle_confirm,
+        )
+        if key == "error":
+            self._consume_prompt(3.0)
+            raise CommandRejectedError(f"The unit rejected '{cmd}:{value}'")
+        if key == "confirm":
+            # The question is followed by a '~#' prompt; it is the prompt for
+            # the answer, not the end of the command, so swallow it.
+            transcript += self._consume_prompt(1.0)
+        elif key == "prog" and not needs_confirm:
+            return _clean(transcript[:-2])
+        # key is "confirm", "idle" (unrecognised question) or "prog" (the
+        # question was not recognised but the unit is awaiting the answer).
+
+        # Phase 2: answer and wait for the outcome.
+        self.send_line("Y")
+        try:
+            key, text = self._expect(
+                {"error": _ERROR, "done": _DONE, "prog": _PROG_PROMPT}, timeout
+            )
+        except (ProtocolError, TransportError):
             if restarts:
+                # The unit restarted (and dropped the connection) straight away.
                 self.in_programming_mode = False
-                transcript += self._drain(3.0)
-                if _ERROR.search(transcript.encode()):
-                    raise CommandRejectedError(f"The unit rejected '{cmd}:{value}'")
                 return _clean(transcript)
+            raise
+        transcript += text
+        if key == "error":
+            self._consume_prompt(3.0)
+            raise CommandRejectedError(f"The unit rejected '{cmd}:{value}'")
+        if restarts:
+            self.in_programming_mode = False
+            transcript += self._drain(2.0)
+            return _clean(transcript)
+        if key == "done":
+            transcript += self._consume_prompt(5.0)
+        return _clean(transcript)
+
+    def _consume_prompt(self, timeout: float) -> str:
+        """Consume up to and including the next ``~#`` if it arrives in time."""
+        try:
+            _, text = self._expect({"prog": _PROG_PROMPT}, timeout)
+            return text
+        except (ProtocolError, TransportError):
+            return ""
 
     def set(self, setting: str, value: str) -> str:
         s = SETTINGS[setting]
@@ -309,8 +334,15 @@ class Programmer:
     def print_settings(self) -> SessionInfo:
         text = self.command("CS", "PRINT")
         m = _BANNER.search(text.encode())
-        fw = (m.group(1).decode() or "?") if m else "?"
-        return SessionInfo(firmware=fw, settings_text=text)
+        fw = "?"
+        if m:
+            fw = m.group(1).decode() or "?"
+            # Keep only what follows the "RDL_BT V1.1" banner line.
+            text = text[m.end():]
+        else:
+            # Drop a possible echo of the command itself.
+            text = "\n".join(ln for ln in text.splitlines() if not ln.strip().upper().startswith("CS:"))
+        return SessionInfo(firmware=fw, settings_text=_clean(text))
 
     def reboot(self) -> str:
         return self.command("CR", "REBOOT", restarts=True)
