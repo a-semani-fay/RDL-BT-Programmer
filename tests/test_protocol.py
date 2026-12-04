@@ -26,8 +26,8 @@ def enter(unit, code="1234"):
 
 def test_enter_programming_mode_reports_settings():
     prog, info = enter(FakeUnit())
-    assert info.firmware == "1.2"
-    assert "Name: RDL_BT_AA" in info.settings_text
+    assert info.firmware == "1.1"
+    assert "Name RDL_BT_AA" in info.settings_text
     assert "~" not in info.settings_text
 
 
@@ -46,7 +46,8 @@ def test_non_restarting_settings_stay_in_programming_mode():
     assert unit.settings["CP"] == "4321"
     assert unit.settings["CD"] == "BRIGHT"
     info = prog.print_settings()
-    assert "Dim Mode: BRIGHT" in info.settings_text
+    assert "Dim Mode  Bright" in info.settings_text
+    assert info.firmware == "1.1"
     assert prog.in_programming_mode
 
 
@@ -76,8 +77,26 @@ def test_rejected_command():
     assert unit.settings["CD"] == "OFF"
 
 
-def test_unrecognised_confirm_prompt_uses_idle_fallback():
-    unit = FakeUnit(confirm_prompt="Confirm save:")
+def test_real_unit_name_change_transcript():
+    """Regression: the 'Yes/No' question is followed by '~#' (seen on a V1.1 unit)."""
+    unit = FakeUnit()
+    prog, _ = enter(unit)
+    prog.set("name", "Primary Studio Bluetooth")
+    assert unit.received[-2:] == ["CN:Primary Studio Bluetooth", "Y"]
+    assert unit.settings["CN"] == "Primary Studio Bluetooth"
+
+
+def test_unrecognised_question_followed_by_prompt():
+    unit = FakeUnit(confirm_prompt="Are you sure?")
+    prog, _ = enter(unit)
+    prog.set("dim", "OFF")
+    assert unit.settings["CD"] == "OFF"
+    prog.set("pair_code", "1212")
+    assert unit.settings["CP"] == "1212"
+
+
+def test_unrecognised_question_without_prompt_uses_idle_fallback():
+    unit = FakeUnit(confirm_prompt="Confirm save:", prompt_after_question=False)
     prog, _ = enter(unit)
     prog.set("dim", "OFF")
     assert unit.settings["CD"] == "OFF"
@@ -123,7 +142,7 @@ def fake(monkeypatch):
 
 def test_cli_show(fake, capsys):
     assert cli.main(["show", "-p", "X"]) == 0
-    assert "Pair Mode: SIMPLE" in capsys.readouterr().out
+    assert "Pair Mode Simple" in capsys.readouterr().out
 
 
 def test_cli_set(fake, capsys):

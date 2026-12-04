@@ -6,7 +6,7 @@ procedure in
 [`Instructions-for-Bluetooth-Programming(1).pdf`](Instructions-for-Bluetooth-Programming(1).pdf):
 it waits for the `~` prompt, sends the program code, tells you when to press
 the PAIR button, sends the `CN` / `CC` / `CP` / `CM` / `CD` / `CS` / `CR`
-commands, and answers the `Y`/`N` confirmations for you.
+commands, and answers the `Yes/No` confirmation questions for you.
 
 ## Install
 

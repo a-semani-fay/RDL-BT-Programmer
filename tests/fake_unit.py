@@ -6,6 +6,11 @@ import time
 
 from rdl_bt.transport import Transport, TransportError
 
+QUESTIONS = {
+    "CN": "Change Name", "CC": "Change Program Code", "CP": "Change Pair Code",
+    "CM": "Change Pair Mode", "CD": "Change Dim Mode", "CR": "Reboot",
+}
+
 CHOICES = {
     "CM": ("SIMPLE", "CODE"),
     "CD": ("OFF", "NORMAL", "BRIGHT"),
@@ -15,8 +20,15 @@ CHOICES = {
 
 
 class FakeUnit(Transport):
-    def __init__(self, code="1234", button_pressed=True, confirm_prompt="Save? (Y/N)", echo=False):
+    def __init__(self, code="1234", button_pressed=True, confirm_prompt=None, prompt_after_question=True,
+                 echo=False):
+        # Defaults reproduce a real unit (firmware V1.1):
+        #   ~#CN:Primary Studio Bluetooth
+        #    Change Name? Primary Studio Bluetooth Yes/No
+        #   ~#Y
+        #   Done.
         self.settings = {"CN": "RDL_BT_AA", "CC": code, "CP": "0000", "CM": "SIMPLE", "CD": "NORMAL"}
+        self.prompt_after_question = prompt_after_question
         self.button_pressed = button_pressed
         self.confirm_prompt = confirm_prompt
         self.echo = echo
@@ -58,8 +70,8 @@ class FakeUnit(Transport):
     def _settings_dump(self) -> bytes:
         s = self.settings
         return (
-            f"Name: {s['CN']}\r\nProgram Code: {s['CC']}\r\nPair Code: {s['CP']}\r\n"
-            f"Pair Mode: {s['CM']}\r\nDim Mode: {s['CD']}\r\n"
+            f"Name {s['CN']}\r\nProgram Code {s['CC']}\r\nPair Code {s['CP']}\r\n"
+            f"Pair Mode {s['CM'].title()}\r\nDim Mode  {s['CD'].title()}\r\n"
         ).encode()
 
     def _handle(self, entry: str) -> None:
@@ -67,7 +79,7 @@ class FakeUnit(Transport):
         if self.state == "code":
             if entry == self.settings["CC"] and self.button_pressed:
                 self.state = "prog"
-                self.out += b"\r\nRDL_BT V1.2\r\n" + self._settings_dump() + b"~#"
+                self.out += b"\r\nRDL_BT V1.1\r\n" + self._settings_dump() + b"~#"
             else:
                 self.bad_attempts += 1
                 if self.bad_attempts >= 4:
@@ -81,27 +93,34 @@ class FakeUnit(Transport):
             if value is None:
                 self.out += b"\r\nError!\r\n~#"
                 return
+            if cmd == "CS":
+                self.out += b"\r\nRDL_BT V1.1\r\n" + self._settings_dump() + b"~#"
+                return
             self.pending = (cmd, value)
             self.state = "confirm"
-            self.out += f"\r\n{cmd}:{value} {self.confirm_prompt} ".encode()
+            if self.confirm_prompt is None:
+                question = f" {QUESTIONS[cmd]}? {value} Yes/No"
+            else:
+                question = f" {self.confirm_prompt}"
+            self.out += f"\r\n{question}\r\n".encode()
+            if self.prompt_after_question:
+                self.out += b"~#"
         elif self.state == "confirm":
             cmd, value = self.pending
             self.state = "prog"
-            if entry.upper() != "Y":
+            if entry.upper() not in ("Y", "YES"):
                 self.out += b"\r\n~#"
                 return
-            if cmd == "CS":
-                self.out += b"\r\nRDL_BT V1.2\r\n" + self._settings_dump() + b"~#"
-            elif cmd == "CR":
-                self.out += b"\r\nRebooting\r\n"
+            if cmd == "CR":
+                self.out += b"\r\nDone.\r\n"
                 self.restarted = True
             else:
                 self.settings[cmd] = value
+                self.out += b"\r\nDone.\r\n"
                 if cmd in ("CN", "CM"):
-                    self.out += b"\r\nSaved. Restarting\r\n"
                     self.restarted = True
                 else:
-                    self.out += b"\r\nSaved\r\n~#"
+                    self.out += b"~#"
 
     def _normalise(self, cmd: str, value: str):
         if cmd == "CN":
