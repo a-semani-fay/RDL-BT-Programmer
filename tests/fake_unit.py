@@ -8,7 +8,7 @@ from rdl_bt.transport import Transport, TransportError
 
 QUESTIONS = {
     "CN": "Change Name", "CC": "Change Program Code", "CP": "Change Pair Code",
-    "CM": "Change Pair Mode", "CD": "Change Dim Mode", "CR": "Reboot",
+    "CM": "Change Pair Mode", "CD": "Change Dim Mode",
 }
 
 CHOICES = {
@@ -93,8 +93,11 @@ class FakeUnit(Transport):
             if value is None:
                 self.out += b"\r\nError!\r\n~#"
                 return
-            if cmd == "CS":
+            if cmd == "CS":  # no confirmation question
                 self.out += b"\r\nRDL_BT V1.1\r\n" + self._settings_dump() + b"~#"
+                return
+            if cmd == "CR":  # no confirmation question; restarts immediately
+                self.restarted = True
                 return
             self.pending = (cmd, value)
             self.state = "confirm"
@@ -111,16 +114,12 @@ class FakeUnit(Transport):
             if entry.upper() not in ("Y", "YES"):
                 self.out += b"\r\n~#"
                 return
-            if cmd == "CR":
-                self.out += b"\r\nDone.\r\n"
+            self.settings[cmd] = value
+            self.out += b"\r\nDone.\r\n"
+            if cmd in ("CN", "CM"):
                 self.restarted = True
             else:
-                self.settings[cmd] = value
-                self.out += b"\r\nDone.\r\n"
-                if cmd in ("CN", "CM"):
-                    self.restarted = True
-                else:
-                    self.out += b"~#"
+                self.out += b"~#"
 
     def _normalise(self, cmd: str, value: str):
         if cmd == "CN":

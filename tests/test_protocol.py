@@ -60,11 +60,34 @@ def test_name_change_restarts():
     assert not prog.in_programming_mode
 
 
-def test_reboot():
+def test_reboot_sends_no_confirmation():
     unit = FakeUnit()
     prog, _ = enter(unit)
     prog.reboot()
     assert unit.restarted
+    assert unit.received[-1] == "CR:REBOOT"
+
+
+def test_print_sends_no_confirmation():
+    unit = FakeUnit()
+    prog, _ = enter(unit)
+    prog.print_settings()
+    prog.set("dim", "OFF")
+    # A stray 'Y' after CS:PRINT would have been rejected by the unit.
+    assert unit.received[1:] == ["CS:PRINT", "CD:OFF", "Y"]
+    assert unit.settings["CD"] == "OFF"
+
+
+@pytest.mark.parametrize("setting,value,cmd", [
+    ("name", "Room 1", "CN"), ("program_code", "4321", "CC"), ("pair_code", "1111", "CP"),
+    ("pair_mode", "CODE", "CM"), ("dim", "BRIGHT", "CD"),
+])
+def test_every_setting_answers_yes(setting, value, cmd):
+    unit = FakeUnit()
+    prog, _ = enter(unit)
+    prog.set(setting, value)
+    assert unit.received[-2:] == [f"{cmd}:{value}", "Y"]
+    assert unit.settings[cmd] == value
 
 
 def test_rejected_command():

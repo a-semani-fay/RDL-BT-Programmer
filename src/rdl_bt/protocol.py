@@ -10,8 +10,9 @@ Summary of the protocol (from RDL's "Instructions for Bluetooth Programming"):
    settings, then a ``~#`` prompt.  On failure it prints ``Error!`` and a new
    ``~`` prompt.  After four bad codes the unit restarts and un-pairs.
 4. In programming mode, commands are ``XX:<value>``.  The unit asks a
-   confirmation question ending in ``Yes/No`` followed by a ``~#`` prompt; the
-   answer ``Y`` saves and the unit replies ``Done.``.  Invalid input yields
+   confirmation question ending in ``Yes/No`` followed by a ``~#`` prompt for
+   the setting changes (CN, CC, CP, CM, CD); the answer ``Y`` saves and the
+   unit replies ``Done.``.  CS:PRINT and CR:REBOOT do not ask.  Invalid input yields
    ``Error!`` and a new ``~#`` prompt.
 
    ===========  ==================================  =====================
@@ -119,6 +120,10 @@ SETTINGS = {
     "pair_mode": Setting("CM", "Pair mode", True),
     "dim": Setting("CD", "Dim mode", False),
 }
+
+# Commands the unit asks a Yes/No question for before acting.  CS:PRINT and
+# CR:REBOOT act immediately (confirmed on a real unit).
+CONFIRMED_COMMANDS = frozenset({"CN", "CC", "CP", "CM", "CD"})
 
 # Order in which settings are applied: everything that keeps the unit in
 # programming mode first, restart-causing changes last.
@@ -269,15 +274,17 @@ class Programmer:
             Done.
 
         i.e. the question is followed by a ``~#`` prompt, the answer is ``Y``
-        and success is reported as ``Done.``.  Returns the unit's response text.
+        and success is reported as ``Done.``.  Only the setting-change commands
+        (CN, CC, CP, CM, CD) ask; CS:PRINT and CR:REBOOT act immediately.
+        Returns the unit's response text.
         """
         if not self.in_programming_mode:
             raise ProtocolError("Not in programming mode")
-        # Every command except CS:PRINT asks for confirmation before acting.
-        needs_confirm = cmd.upper() != "CS"
         self.send_line(f"{cmd}:{value}")
+        if cmd.upper() not in CONFIRMED_COMMANDS:
+            return self._await_result(cmd, value, restarts, timeout, "")
 
-        # Phase 1: the confirmation question (or an error / the result for CS).
+        # Phase 1: the confirmation question (or an error).
         key, transcript = self._expect(
             {"error": _ERROR, "confirm": _CONFIRM, "prog": _PROG_PROMPT},
             timeout,
@@ -290,13 +297,15 @@ class Programmer:
             # The question is followed by a '~#' prompt; it is the prompt for
             # the answer, not the end of the command, so swallow it.
             transcript += self._consume_prompt(1.0)
-        elif key == "prog" and not needs_confirm:
-            return _clean(transcript[:-2])
         # key is "confirm", "idle" (unrecognised question) or "prog" (the
         # question was not recognised but the unit is awaiting the answer).
 
         # Phase 2: answer and wait for the outcome.
         self.send_line("Y")
+        return self._await_result(cmd, value, restarts, timeout, transcript)
+
+    def _await_result(self, cmd: str, value: str, restarts: bool, timeout: float, transcript: str) -> str:
+        """Wait for ``Done.`` / ``~#`` / ``Error!`` (or a restart) after a command."""
         try:
             key, text = self._expect(
                 {"error": _ERROR, "done": _DONE, "prog": _PROG_PROMPT}, timeout
@@ -345,7 +354,8 @@ class Programmer:
         return SessionInfo(firmware=fw, settings_text=_clean(text))
 
     def reboot(self) -> str:
-        return self.command("CR", "REBOOT", restarts=True)
+        # The unit restarts without a question; don't wait long for a reply.
+        return self.command("CR", "REBOOT", restarts=True, timeout=5.0)
 
 
 def _clean(text: str) -> str:
